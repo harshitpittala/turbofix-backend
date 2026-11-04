@@ -5,7 +5,7 @@
 const pool = require('../config/database');
 const path = require('path');
 const fs   = require('fs');
-const { sendBookingConfirmation, sendAdminNotification } = require('../services/emailService');
+const { sendBookingConfirmation, sendAdminNotification, sendDevicePickedUp } = require('../services/emailService');
 const { isOwner, isTelecaller } = require('../utils/roles');
 const { sanitizeOrderForRole, sanitizeOrdersForRole, findProtectedPriceFields } = require('../utils/orderSanitize');
 
@@ -633,7 +633,80 @@ const exportOrders = async (req, res, next) => {
   }
 };
 
+// POST /api/orders/:id/pickup-email  (owner / telecaller)
+// Manually sends the "Your device has been picked up" email to the customer.
+const sendPickupEmail = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const field = id.startsWith('TFX-') ? 'ro.order_id' : 'ro.id';
+    const { rows } = await pool.query(
+      `SELECT ro.id, ro.order_id, ro.device_brand, ro.device_model,
+              c.name AS customer_name, c.email AS customer_email,
+              (SELECT MAX(h.created_at) FROM order_status_history h
+                WHERE h.order_id = ro.id AND h.to_status = 'picked_up') AS picked_up_at
+         FROM repair_orders ro
+         LEFT JOIN customers c ON ro.customer_id = c.id
+        WHERE ${field} = $1`,
+      [id]
+    );
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Order not found' });
+    const o = rows[0];
+    if (!o.customer_email) {
+      return res.status(400).json({ success: false, message: 'Customer has no email address. Add one to the customer first.' });
+    }
+
+    const result = await sendDevicePickedUp({
+      orderId:       o.order_id,
+      customerName:  o.customer_name,
+      customerEmail: o.customer_email,
+      deviceBrand:   o.device_brand,
+      deviceModel:   o.device_model,
+      pickedUpAt:    o.picked_up_at || new Date(),
+    });
+    if (!result.ok) return res.status(502).json({ success: false, message: `Pickup mail not sent: ${result.error}` });
+
+    res.json({ success: true, message: `Pickup mail sent to ${o.customer_email}`, data: { email: o.customer_email, id: result.id } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /api/orders/workdone-count?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD  (owner)
+// Counts work done (orders currently "delivered") by the date they were delivered,
+// so it lines up with revenue (which is counted by payment date). Delivery date is
+// the latest "delivered" entry in the status history, falling back to updated_at.
+const getWorkDoneCount = async (req, res, next) => {
+  try {
+    const { date_from, date_to } = req.query;
+    const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+    if ((date_from && !isDate(date_from)) || (date_to && !isDate(date_to))) {
+      return res.status(400).json({ success: false, message: 'Dates must be YYYY-MM-DD' });
+    }
+    const conditions = ["ro.status = 'delivered'"];
+    const params = [];
+    const deliveredAt = 'COALESCE(d.delivered_at, ro.updated_at)::date';
+    if (date_from) { params.push(date_from); conditions.push(`${deliveredAt} >= $${params.length}`); }
+    if (date_to)   { params.push(date_to);   conditions.push(`${deliveredAt} <= $${params.length}`); }
+
+    const { rows: [{ count }] } = await pool.query(
+      `SELECT COUNT(*) AS count
+         FROM repair_orders ro
+         LEFT JOIN LATERAL (
+           SELECT MAX(h.created_at) AS delivered_at
+             FROM order_status_history h
+            WHERE h.order_id = ro.id AND h.to_status = 'delivered'
+         ) d ON true
+        WHERE ${conditions.join(' AND ')}`,
+      params
+    );
+    res.json({ success: true, data: { count: parseInt(count, 10) } });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   createOrder, getOrders, getOrderById, updateOrderStatus,
   updateOrder, deleteOrderImage, addOrderImages, trackOrder, exportOrders,
+  sendPickupEmail, getWorkDoneCount,
 };

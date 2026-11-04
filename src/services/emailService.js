@@ -17,7 +17,8 @@
  *
  * EXPORTS:
  *   sendBookingConfirmation({ orderId, customerName, customerEmail, ... })
- *   sendDevicePickedUp({ orderId, customerName, customerEmail, deviceBrand, deviceModel })
+ *   sendDevicePickedUp({ orderId, customerName, customerEmail, deviceBrand, deviceModel, pickedUpAt }) → { ok, id | error }
+ *   buildDevicePickedUpHtml({ orderId, customerName, deviceBrand, deviceModel, pickedUpAt })
  *   sendAdminNotification({ orderId, customerName, customerPhone, ... })
  */
 
@@ -542,20 +543,65 @@ async function sendBookingConfirmation({
 }
 
 // ── 2. Customer device-picked-up notification ────────────────────────────────
+function escHtml(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// Logo is embedded in the email itself (inline CID attachment) instead of being
+// loaded from turbofix.in, so it shows even when the mail client blocks remote images.
+const path = require('path');
+const fs   = require('fs');
+const LOGO_CID = 'turbofix-logo';
+let _logoBuf = null;
+function getEmailLogo() {
+  if (_logoBuf === null) {
+    try { _logoBuf = fs.readFileSync(path.join(__dirname, '..', 'assets', 'email-logo.png')); }
+    catch (err) { console.warn('⚠️  [email] email-logo.png missing:', err.message); _logoBuf = false; }
+  }
+  return _logoBuf || null;
+}
+
 /**
- * Sends the "Your Device Has Been Picked Up!" email once a technician collects
- * the device (order status transitions to 'picked_up').
+ * Builds the "Your Device Has Been Picked Up" email HTML.
+ * Kept separate from sending so it can be previewed / tested without Resend.
  */
-async function sendDevicePickedUp({
-  orderId, customerName, customerEmail, deviceBrand, deviceModel,
+function buildDevicePickedUpHtml({
+  orderId, customerName, deviceBrand, deviceModel, pickedUpAt,
+  logoSrc = `cid:${LOGO_CID}`,
 }) {
-  const resend = getResend();
-  if (!resend) return;
-  if (!customerEmail) return;
+  const name   = escHtml((customerName || '').trim() || 'there');
+  const brand  = escHtml((deviceBrand || '').trim());
+  const model  = escHtml((deviceModel || '').trim());
+  const device = [brand, model].filter(Boolean).join(' ') || 'Your Device';
+  const oid    = escHtml(orderId || '');
+  const when   = new Date(pickedUpAt || Date.now()).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric',
+  });
+  const year = new Date().getFullYear();
 
-  const deviceFull = `${deviceBrand || ''} ${deviceModel || ''}`.trim() || 'Your Device';
+  const row = (label, value, opts = {}) => `
+                <tr>
+                  <td style="padding:${opts.first ? '0' : '12px'} 0 0;font-size:12px;color:#64748b;width:42%;vertical-align:top;font-family:Arial,Helvetica,sans-serif;">${label}</td>
+                  <td style="padding:${opts.first ? '0' : '12px'} 0 0;font-size:14px;font-weight:700;color:${opts.color || '#0f172a'};text-align:right;vertical-align:top;font-family:Arial,Helvetica,sans-serif;">${value}</td>
+                </tr>`;
 
-  const html = `<!DOCTYPE html>
+  const step = (n, label, state) => {
+    const done = state === 'done', current = state === 'current';
+    const bg   = done ? '#16a34a' : current ? '#0066FF' : '#e2e8f0';
+    const fg   = done || current ? '#ffffff' : '#94a3b8';
+    const txt  = done ? '#0f172a' : current ? '#0066FF' : '#94a3b8';
+    return `
+                <td align="center" valign="top" width="25%" style="padding:0 2px;">
+                  <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center"><tr>
+                    <td align="center" valign="middle" style="width:28px;height:28px;border-radius:50%;background:${bg};color:${fg};font-size:12px;font-weight:800;font-family:Arial,Helvetica,sans-serif;">${done ? '&#10003;' : n}</td>
+                  </tr></table>
+                  <p style="margin:8px 0 0;font-size:11px;line-height:1.35;font-weight:${done || current ? 700 : 600};color:${txt};font-family:Arial,Helvetica,sans-serif;">${label}</p>
+                </td>`;
+  };
+
+  return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
   <meta charset="UTF-8" />
@@ -570,199 +616,152 @@ async function sendDevicePickedUp({
       .email-container { width:100% !important; }
       .section-pad { padding-left:20px !important; padding-right:20px !important; }
       .hero-heading { font-size:22px !important; }
+      .cta-cell { display:block !important; width:100% !important; padding:0 0 10px !important; }
+      .cta-cell a { display:block !important; }
     }
   </style>
 </head>
 <body style="margin:0;padding:0;background-color:#eef1f6;font-family:Arial,Helvetica,sans-serif;">
 
+<!-- Preheader (inbox preview text) -->
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#eef1f6;">
+  Hi ${name}, your ${device} has been picked up and is safe with us until we deliver it back to you.
+</div>
+
 <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color:#eef1f6;">
 <tr><td align="center" style="padding:32px 16px;">
 
   <table role="presentation" class="email-container" cellspacing="0" cellpadding="0" border="0"
-    style="width:100%;max-width:600px;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 24px rgba(15,23,42,0.06);">
+    style="width:100%;max-width:600px;background-color:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
 
-    <!-- ═══ HEADER ═══ -->
+    <!-- HEADER -->
     <tr>
-      <td align="center" style="background-color:#0b1220;padding:28px 32px;" class="section-pad">
+      <td align="center" style="background-color:#0b1220;padding:26px 32px;" class="section-pad">
         <table role="presentation" cellspacing="0" cellpadding="0" border="0">
           <tr>
             <td valign="middle" style="padding-right:10px;">
-              <img src="https://turbofix.in/logo.png" width="40" height="40" alt="TurboFix"
+              <img src="${logoSrc}" width="40" height="40" alt="TurboFix"
                 style="display:block;border-radius:9px;width:40px;height:40px;" />
             </td>
             <td valign="middle" align="left">
-              <span style="font-size:20px;font-weight:800;color:#ffffff;letter-spacing:-0.3px;font-family:Arial,Helvetica,sans-serif;">TurboFix</span>
-              <br/>
-              <span style="font-size:10px;font-weight:600;color:#7c93c4;letter-spacing:0.14em;">HYDERABAD</span>
+              <span style="font-size:20px;font-weight:800;color:#ffffff;letter-spacing:-0.3px;font-family:Arial,Helvetica,sans-serif;">TurboFix</span><br/>
+              <span style="font-size:10px;font-weight:600;color:#7c93c4;letter-spacing:0.14em;font-family:Arial,Helvetica,sans-serif;">HYDERABAD</span>
             </td>
           </tr>
         </table>
       </td>
     </tr>
+    <tr><td style="height:3px;background-color:#0066FF;background:linear-gradient(90deg,#0066FF,#00AAFF);font-size:0;line-height:0;">&nbsp;</td></tr>
 
-    <!-- ═══ TOP ACCENT LINE ═══ -->
+    <!-- HERO -->
     <tr>
-      <td style="height:3px;background:linear-gradient(90deg,#0066FF,#00AAFF);font-size:0;line-height:0;">&nbsp;</td>
-    </tr>
-
-    <!-- ═══ BODY ═══ -->
-    <tr>
-      <td style="padding:36px 32px 8px;" class="section-pad">
-        <h1 class="hero-heading" style="margin:0 0 18px;font-size:24px;font-weight:800;color:#0f172a;letter-spacing:-0.3px;line-height:1.3;font-family:Arial,Helvetica,sans-serif;">
-          Your Device Has Been Picked Up!
+      <td style="padding:34px 32px 6px;" class="section-pad">
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 16px;">
+          <tr><td style="background:#dcfce7;color:#15803d;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding:6px 12px;border-radius:999px;font-family:Arial,Helvetica,sans-serif;">&#10003;&nbsp; Pickup Completed</td></tr>
+        </table>
+        <h1 class="hero-heading" style="margin:0 0 16px;font-size:24px;font-weight:800;color:#0f172a;letter-spacing:-0.3px;line-height:1.3;font-family:Arial,Helvetica,sans-serif;">
+          Your device is safely with us
         </h1>
-
-        <p style="margin:0 0 4px;font-size:14px;color:#334155;line-height:1.6;">
-          Hi <strong>${customerName}</strong>,
+        <p style="margin:0 0 10px;font-size:15px;color:#334155;line-height:1.6;">Hi <strong>${name}</strong>,</p>
+        <p style="margin:0 0 24px;font-size:14px;color:#475569;line-height:1.7;">
+          Thank you for choosing TurboFix. This is to confirm that our team has picked up your
+          <strong style="color:#0f172a;">${device}</strong>. It will stay safe in our care until we deliver it back to you.
         </p>
-        <p style="margin:0 0 24px;font-size:14px;color:#475569;line-height:1.6;">
-          Great news! Our technician has successfully picked up your device. It is currently on its way to our repair center for inspection and service.
-        </p>
-
-        <!-- Device Collected card -->
-        <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"
-          style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:20px;">
-          <tr>
-            <td style="padding:16px 20px;">
-              <p style="margin:0 0 4px;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;">Device Collected</p>
-              <p style="margin:0;font-size:16px;font-weight:700;color:#0066FF;">${deviceFull}</p>
-            </td>
-          </tr>
-        </table>
-
       </td>
     </tr>
 
-    <!-- ═══ REPAIR STATUS TRACKER ═══ -->
+    <!-- DEVICE DETAILS -->
     <tr>
-      <td style="padding:0 32px 32px;" class="section-pad">
+      <td style="padding:0 32px 24px;" class="section-pad">
         <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"
-          style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;">
+          style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
           <tr>
-            <td style="padding:22px 24px;">
-              <p style="margin:0 0 18px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;">Repair Status</p>
-
-              <!-- Step 1 — done -->
+            <td style="padding:20px 22px;">
+              <p style="margin:0 0 14px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;font-family:Arial,Helvetica,sans-serif;">Device Details</p>
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
-                <tr>
-                  <td width="28" valign="top">
-                    <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background:#0066FF;border-radius:50%;width:24px;height:24px;">
-                      <tr><td align="center" valign="middle" style="width:24px;height:24px;font-size:12px;font-weight:800;color:#ffffff;">&#10003;</td></tr>
-                    </table>
-                  </td>
-                  <td style="padding-left:12px;padding-bottom:2px;">
-                    <span style="font-size:13px;font-weight:700;color:#0f172a;">Device Picked Up</span>
-                  </td>
-                </tr>
+                ${row('Customer', name, { first: true })}
+                ${brand ? row('Brand', brand) : ''}
+                ${row('Model', model || '—', { color: '#0066FF' })}
+                ${oid ? row('Order ID', oid) : ''}
+                ${row('Picked up on', escHtml(when))}
               </table>
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-                <td width="28" align="center" style="padding:2px 0;"><div style="width:2px;height:18px;background:#0066FF;margin:0 auto;font-size:0;line-height:0;">&nbsp;</div></td>
-              </tr></table>
-
-              <!-- Step 2 — current -->
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
-                <tr>
-                  <td width="28" valign="top">
-                    <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background:#0066FF;border-radius:50%;width:24px;height:24px;">
-                      <tr><td align="center" valign="middle" style="width:24px;height:24px;font-size:11px;font-weight:800;color:#ffffff;">2</td></tr>
-                    </table>
-                  </td>
-                  <td style="padding-left:12px;padding-bottom:2px;">
-                    <span style="font-size:13px;font-weight:700;color:#0066FF;">Diagnosis &amp; Repair in Progress</span>
-                  </td>
-                </tr>
-              </table>
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-                <td width="28" align="center" style="padding:2px 0;"><div style="width:2px;height:18px;background:#e2e8f0;margin:0 auto;font-size:0;line-height:0;">&nbsp;</div></td>
-              </tr></table>
-
-              <!-- Step 3 — pending -->
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
-                <tr>
-                  <td width="28" valign="top">
-                    <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background:#e2e8f0;border-radius:50%;width:24px;height:24px;">
-                      <tr><td align="center" valign="middle" style="width:24px;height:24px;font-size:11px;font-weight:800;color:#94a3b8;">3</td></tr>
-                    </table>
-                  </td>
-                  <td style="padding-left:12px;padding-bottom:2px;">
-                    <span style="font-size:13px;font-weight:600;color:#94a3b8;">Quality Check</span>
-                  </td>
-                </tr>
-              </table>
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-                <td width="28" align="center" style="padding:2px 0;"><div style="width:2px;height:18px;background:#e2e8f0;margin:0 auto;font-size:0;line-height:0;">&nbsp;</div></td>
-              </tr></table>
-
-              <!-- Step 4 — pending -->
-              <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
-                <tr>
-                  <td width="28" valign="top">
-                    <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background:#e2e8f0;border-radius:50%;width:24px;height:24px;">
-                      <tr><td align="center" valign="middle" style="width:24px;height:24px;font-size:11px;font-weight:800;color:#94a3b8;">4</td></tr>
-                    </table>
-                  </td>
-                  <td style="padding-left:12px;">
-                    <span style="font-size:13px;font-weight:600;color:#94a3b8;">Out for Delivery</span>
-                  </td>
-                </tr>
-              </table>
-
             </td>
           </tr>
         </table>
       </td>
     </tr>
 
-    <!-- ═══ NEXT STEPS NOTE ═══ -->
+    <!-- SAFETY ASSURANCE -->
+    <tr>
+      <td style="padding:0 32px 26px;" class="section-pad">
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"
+          style="background:#eff6ff;border:1px solid #bfdbfe;border-left:4px solid #0066FF;border-radius:10px;">
+          <tr>
+            <td style="padding:18px 20px;">
+              <p style="margin:0 0 10px;font-size:14px;font-weight:800;color:#0b1f4d;font-family:Arial,Helvetica,sans-serif;">Our promise while your device is with us</p>
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+                <tr><td valign="top" style="width:20px;font-size:13px;color:#0066FF;font-weight:800;padding:0 0 8px;">&#10003;</td><td style="font-size:13px;color:#334155;line-height:1.6;padding:0 0 8px;">Stored securely and handled only by our technicians</td></tr>
+                <tr><td valign="top" style="width:20px;font-size:13px;color:#0066FF;font-weight:800;padding:0 0 8px;">&#10003;</td><td style="font-size:13px;color:#334155;line-height:1.6;padding:0 0 8px;">Your data and privacy are respected at every step</td></tr>
+                <tr><td valign="top" style="width:20px;font-size:13px;color:#0066FF;font-weight:800;">&#10003;</td><td style="font-size:13px;color:#334155;line-height:1.6;">We will keep you updated until it is delivered back to you</td></tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+
+    <!-- PROGRESS -->
     <tr>
       <td style="padding:0 32px 28px;" class="section-pad">
-        <p style="margin:0;font-size:13px;color:#475569;line-height:1.7;">
-          Our certified technicians will begin working on your device right away. We aim to complete the diagnosis within a few hours and will keep you updated at every stage — from repair approval to final quality check.
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"
+          style="border:1px solid #e2e8f0;border-radius:12px;">
+          <tr>
+            <td style="padding:20px 14px 18px;">
+              <p style="margin:0 0 16px;padding-left:8px;font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.1em;font-family:Arial,Helvetica,sans-serif;">What happens next</p>
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"><tr>
+                ${step(1, 'Picked Up', 'done')}
+                ${step(2, 'Diagnosis', 'current')}
+                ${step(3, 'Service &amp; Quality Check', 'pending')}
+                ${step(4, 'Delivered Back', 'pending')}
+              </tr></table>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:16px 0 0;font-size:13px;color:#475569;line-height:1.7;">
+          Our technician will inspect your device and contact you with the findings and cost before any work begins. Nothing is done without your approval.
         </p>
       </td>
     </tr>
 
-    <!-- ═══ CTA BUTTONS ═══ -->
+    <!-- CTA -->
     <tr>
       <td align="center" style="padding:0 32px 32px;" class="section-pad">
         <table role="presentation" cellspacing="0" cellpadding="0" border="0">
           <tr>
-            <td>
-              <a href="tel:+918639605147"
-                style="display:inline-block;background:#0066FF;color:#ffffff;text-decoration:none;
-                       font-size:13px;font-weight:700;padding:12px 24px;border-radius:8px;
-                       font-family:Arial,Helvetica,sans-serif;">
-                Call Support
-              </a>
+            <td class="cta-cell" style="padding-right:10px;">
+              <a href="tel:+918639605147" style="display:inline-block;background:#0066FF;color:#ffffff;text-decoration:none;font-size:13px;font-weight:700;padding:12px 26px;border-radius:8px;font-family:Arial,Helvetica,sans-serif;text-align:center;">Call Us</a>
+            </td>
+            <td class="cta-cell">
+              <a href="https://wa.me/918639605147?text=${encodeURIComponent(`Hi TurboFix, regarding my order ${orderId || ''}`.trim())}" style="display:inline-block;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;text-decoration:none;font-size:13px;font-weight:700;padding:11px 24px;border-radius:8px;font-family:Arial,Helvetica,sans-serif;text-align:center;">WhatsApp Us</a>
             </td>
           </tr>
         </table>
       </td>
     </tr>
 
-    <!-- ═══ DIVIDER ═══ -->
-    <tr><td style="padding:0 32px;"><div style="height:1px;background:#e2e8f0;font-size:0;line-height:0;">&nbsp;</div></td></tr>
-
-    <!-- ═══ FOOTER ═══ -->
+    <!-- FOOTER -->
     <tr>
-      <td align="center" style="padding:28px 32px;background:#f8fafc;" class="section-pad">
-        <p style="margin:0 0 8px;font-size:14px;font-weight:800;color:#0f172a;font-family:Arial,Helvetica,sans-serif;">TurboFix Hyderabad</p>
-        <p style="margin:0 0 14px;font-size:11px;color:#64748b;">Fast, Reliable &amp; Professional Mobile Repairs</p>
-
-        <p style="margin:0 0 6px;font-size:12px;color:#475569;">
+      <td align="center" style="padding:26px 32px;background:#f8fafc;border-top:1px solid #e2e8f0;" class="section-pad">
+        <p style="margin:0 0 6px;font-size:14px;font-weight:800;color:#0f172a;font-family:Arial,Helvetica,sans-serif;">TurboFix Hyderabad</p>
+        <p style="margin:0 0 12px;font-size:12px;color:#475569;">
           <a href="tel:+918639605147" style="color:#475569;text-decoration:none;">+91 86396 05147</a>
           &nbsp;&nbsp;|&nbsp;&nbsp;
           <a href="mailto:support@turbofix.in" style="color:#475569;text-decoration:none;">support@turbofix.in</a>
         </p>
-        <p style="margin:0 0 16px;font-size:11px;color:#94a3b8;">
-          11-1-441, Aghapura, Nampally, Hyderabad, Telangana 500001
-        </p>
-
-        <div style="height:1px;background:#e2e8f0;margin:0 0 16px;font-size:0;line-height:0;">&nbsp;</div>
-
+        <p style="margin:0 0 14px;font-size:11px;color:#94a3b8;">11-1-441, Aghapura, Nampally, Hyderabad, Telangana 500001</p>
         <p style="margin:0;font-size:10px;color:#94a3b8;line-height:1.6;">
-          This is an automated notification. Please do not reply directly to this email.<br/>
-          &copy; ${new Date().getFullYear()} TurboFix. All rights reserved.
+          You received this email because you placed an order with TurboFix.<br/>
+          &copy; ${year} TurboFix. All rights reserved.
         </p>
       </td>
     </tr>
@@ -774,22 +773,47 @@ async function sendDevicePickedUp({
 
 </body>
 </html>`;
+}
+
+/**
+ * Sends the "Your Device Has Been Picked Up" email. Triggered manually from the
+ * CRM order view ("Send Pickup Mail"). Returns { ok, id } or { ok:false, error }
+ * so the caller can report success / failure to the staff member.
+ */
+async function sendDevicePickedUp({
+  orderId, customerName, customerEmail, deviceBrand, deviceModel, pickedUpAt,
+}) {
+  const resend = getResend();
+  if (!resend) return { ok: false, error: 'Email service is not configured (RESEND_API_KEY missing)' };
+  if (!customerEmail) return { ok: false, error: 'Customer has no email address' };
+
+  const logo = getEmailLogo();
+  const html = buildDevicePickedUpHtml({
+    orderId, customerName, deviceBrand, deviceModel, pickedUpAt,
+    // Fall back to the hosted logo if the bundled file is somehow missing
+    logoSrc: logo ? `cid:${LOGO_CID}` : 'https://turbofix.in/icon-192.png',
+  });
+  const deviceFull = `${deviceBrand || ''} ${deviceModel || ''}`.trim() || 'Your Device';
 
   try {
     const { data, error } = await resend.emails.send({
       from:    FROM,
       to:      customerEmail,
-      subject: `📦 Your Device Has Been Picked Up — ${orderId} | TurboFix`,
+      replyTo: ADMIN_EMAIL,
+      subject: `Your ${deviceFull} has been picked up — ${orderId} | TurboFix`,
       html,
+      ...(logo && { attachments: [{ filename: 'turbofix-logo.png', content: logo, contentId: LOGO_CID }] }),
     });
 
     if (error) {
       console.error(`❌ [email] Device-picked-up notice failed for ${orderId}:`, error);
-    } else {
-      console.log(`✅ [email] Device-picked-up notice sent → ${customerEmail} | order: ${orderId} | resend_id: ${data?.id}`);
+      return { ok: false, error: error.message || 'Email provider rejected the message' };
     }
+    console.log(`✅ [email] Device-picked-up notice sent → ${customerEmail} | order: ${orderId} | resend_id: ${data?.id}`);
+    return { ok: true, id: data?.id };
   } catch (err) {
     console.error(`❌ [email] Unexpected error for ${orderId}:`, err.message);
+    return { ok: false, error: err.message };
   }
 }
 
@@ -1003,4 +1027,4 @@ async function sendContactMessage({ name, email, phone, subject, message }) {
   return { skipped: false };
 }
 
-module.exports = { sendBookingConfirmation, sendDevicePickedUp, sendAdminNotification, sendContactMessage };
+module.exports = { sendBookingConfirmation, sendDevicePickedUp, buildDevicePickedUpHtml, sendAdminNotification, sendContactMessage };

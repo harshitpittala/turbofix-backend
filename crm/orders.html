@@ -586,7 +586,12 @@
       </div>` : ''}
 
       <!-- Action buttons -->
-      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;">
+      <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end;flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" id="pickup-mail-btn" onclick="sendPickupMail('${o.id}')"
+          ${o.customer_email ? `title="Email ${esc(o.customer_email)} that the device has been picked up"` : 'disabled title="Customer has no email address"'}>
+          <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;"><path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+          Send Pickup Mail
+        </button>
         <button class="btn btn-primary btn-sm" onclick="openStatusModal('${o.id}')">
           Update Status
         </button>
@@ -600,6 +605,22 @@
       ccSel.innerHTML = '<option value="">Unassigned</option>' +
         staffList.map(s => `<option value="${s.id}" ${s.id == o.customer_care_id ? 'selected' : ''}>${esc(s.name)} (${s.role})</option>`).join('');
     }
+  }
+
+  async function sendPickupMail(dbId) {
+    const o = currentOrderDetail;
+    if (!o || !o.customer_email) { showToast('Customer has no email address', 'error'); return; }
+    const device = `${o.device_brand || ''} ${o.device_model || ''}`.trim();
+    if (!confirm(`Send pickup mail to ${o.customer_name || 'customer'} (${o.customer_email})\nfor ${device}?`)) return;
+
+    const btn = document.getElementById('pickup-mail-btn');
+    const label = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const r = await apiCall(`/orders/${dbId}/pickup-email`, { method: 'POST' });
+    if (btn) { btn.disabled = false; btn.innerHTML = label; }
+
+    if (!r || !r.ok) { showToast(r?.data?.message || 'Failed to send pickup mail', 'error', 5000); return; }
+    showToast(r.data.message || 'Pickup mail sent', 'success');
   }
 
   function refreshOpenOrderDetail() {

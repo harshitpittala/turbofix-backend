@@ -9,6 +9,7 @@ const router  = express.Router();
 const {
   createOrder, getOrders, getOrderById, updateOrderStatus,
   updateOrder, deleteOrderImage, addOrderImages, trackOrder, exportOrders,
+  sendPickupEmail, getWorkDoneCount,
 } = require('../controllers/orderController');
 const { sendBookingConfirmation, sendAdminNotification } = require('../services/emailService');
 
@@ -77,6 +78,9 @@ router.post('/manual', authenticate, authorizeAdminOrTelecaller, createRules, va
 // GET /api/orders/export  (owner-only — contains pricing)
 router.get('/export', authenticate, authorizeAdmin, exportOrders);
 
+// GET /api/orders/workdone-count  (owner-only — used by the Analysis page)
+router.get('/workdone-count', authenticate, authorizeAdmin, getWorkDoneCount);
+
 // GET /api/orders  (owner or telecaller — telecaller response has pricing stripped)
 router.get('/', authenticate, authorizeAdminOrTelecaller, getOrders);
 
@@ -91,6 +95,9 @@ router.patch('/:id/status', authenticate, authorizeStaff, statusRules, validate,
 
 // PATCH /api/orders/:id  (owner — full update; telecaller — operational fields only, no pricing)
 router.patch('/:id', authenticate, authorizeAdminOrTelecaller, updateOrder);
+
+// POST /api/orders/:id/pickup-email  (owner or telecaller — sends "device picked up" mail to customer)
+router.post('/:id/pickup-email', authenticate, authorizeAdminOrTelecaller, sendPickupEmail);
 
 // POST /api/orders/:id/images
 router.post('/:id/images', authenticate, authorizeAdmin, upload.array('images', 5), addOrderImages);

@@ -8,7 +8,7 @@
  *
  * Bump CACHE_VERSION whenever PRECACHE changes.
  */
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = `turbofix-crm-${CACHE_VERSION}`;
 const OFFLINE_URL = './offline.html';
 
@@ -30,6 +30,7 @@ const PRECACHE = [
   './js/utils.js',
   './js/auth.js',
   './js/brands.js',
+  './js/warranty.js',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/icon-192.png',

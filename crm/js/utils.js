@@ -203,6 +203,30 @@ function copyText(text, label = 'Copied') {
   navigator.clipboard.writeText(text).then(() => showToast(`${label} copied`, 'success'));
 }
 
+// ── Customer location link ────────────────────────────────────────────────────
+// The booking form appends "Location pin: <map link>" to the address, and staff
+// may paste a map link into the address box. Only known map hosts are matched,
+// because the public booking form decides what ends up in this text.
+const MAP_LINK_RE = /https?:\/\/(?:maps\.google\.(?:com|co\.in)|(?:www\.)?google\.(?:com|co\.in)\/maps|maps\.app\.goo\.gl|goo\.gl\/maps|maps\.apple\.com|maps\.apple)(?=[\/?])[^\s<>"']*/i;
+
+// "12 Road\nLocation pin: https://…" → { text: "12 Road", link: "https://…" }
+function splitAddress(address) {
+  const raw  = String(address || '');
+  const link = (raw.match(MAP_LINK_RE) || [''])[0].replace(/[.,;)]+$/, '');
+  if (!link) return { text: raw.trim(), link: '' };
+  const text = raw.replace(link, '').replace(/Location pin:\s*/i, '').replace(/\n{2,}/g, '\n').trim();
+  return { text, link };
+}
+
+// Clickable map link with a small Copy button.
+function locationLinkHTML(link) {
+  if (!link) return '<span style="color:var(--text-muted);">Not shared</span>';
+  return `<div style="display:flex;align-items:center;gap:8px;min-width:0;">
+    <a href="${esc(link)}" target="_blank" rel="noopener noreferrer" title="Open in Maps" style="color:var(--accent);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(link)}</a>
+    <button type="button" class="btn btn-secondary btn-sm" data-copy="${esc(link)}" onclick="copyText(this.dataset.copy,'Location link')" title="Copy location link" style="flex-shrink:0;padding:4px 10px;">Copy</button>
+  </div>`;
+}
+
 // ── Pagination renderer ───────────────────────────────────────────────────────
 function renderPagination(containerId, pagination, onPageChange) {
   const el = document.getElementById(containerId);

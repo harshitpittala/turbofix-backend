@@ -237,7 +237,7 @@
         </div>
         <div class="form-group">
           <label class="form-label">Address</label>
-          <input type="text" class="form-control" id="ao-address" placeholder="Optional" />
+          <input type="text" class="form-control" id="ao-address" placeholder="Address and/or Google Maps link" />
         </div>
       </div>
 
@@ -457,6 +457,10 @@
     document.getElementById('modal-order-date').textContent = formatDateTime(o.created_at);
 
     const services = Array.isArray(o.services) ? o.services : JSON.parse(o.services || '[]');
+    // The customer profile keeps the address from their first booking, so prefer
+    // the one given with this order (a repeat customer may be somewhere else).
+    const savedAddr = splitAddress(o.customer_address);
+    const orderAddr = o.pickup_address ? splitAddress(o.pickup_address) : savedAddr;
 
     document.getElementById('modal-body').innerHTML = `
       <div style="margin-bottom:20px;" class="modal-info-grid">
@@ -469,7 +473,9 @@
               ${o.customer_phone ? `<a href="tel:${esc(o.customer_phone)}" style="color:var(--text);margin-right:8px;">${esc(o.customer_phone)}</a><a href="${waLink(o.customer_phone,'Hi, regarding your TurboFix repair order '+o.order_id)}" target="_blank" style="color:var(--success);">WhatsApp</a>` : '—'}
             </div></div>
             <div class="info-item"><div class="info-label">Email</div><div class="info-value">${esc(o.customer_email||'—')}</div></div>
-            <div class="info-item"><div class="info-label">Address</div><div class="info-value">${esc(o.customer_address||'—')}</div></div>
+            <div class="info-item"><div class="info-label">Address</div><div class="info-value" style="white-space:pre-line;">${esc(orderAddr.text||'—')}</div></div>
+            ${savedAddr.text && savedAddr.text !== orderAddr.text ? `<div class="info-item"><div class="info-label">Saved Address (customer profile)</div><div class="info-value" style="white-space:pre-line;">${esc(savedAddr.text)}</div></div>` : ''}
+            <div class="info-item" style="grid-column:1/-1;min-width:0;"><div class="info-label">Location Link</div><div class="info-value">${locationLinkHTML(orderAddr.link)}</div></div>
           </div>
         </div>
         <!-- Device -->

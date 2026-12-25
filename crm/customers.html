@@ -189,7 +189,8 @@
       <div class="info-grid" style="margin-bottom:20px;">
         <div class="info-item"><div class="info-label">Phone</div><div class="info-value">${esc(c.phone||'—')}</div></div>
         <div class="info-item"><div class="info-label">Email</div><div class="info-value">${esc(c.email||'—')}</div></div>
-        <div class="info-item" style="grid-column:1/-1;"><div class="info-label">Address</div><div class="info-value">${esc(c.address||'—')}</div></div>
+        <div class="info-item" style="grid-column:1/-1;"><div class="info-label">Address</div><div class="info-value" style="white-space:pre-line;">${esc(splitAddress(c.address).text||'—')}</div></div>
+        <div class="info-item" style="grid-column:1/-1;min-width:0;"><div class="info-label">Location Link</div><div class="info-value">${locationLinkHTML(splitAddress(c.address).link)}</div></div>
       </div>
 
       <div class="card card-sm">
